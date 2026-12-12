@@ -70,6 +70,25 @@ RealSense Right ─┘                                                          
 
 > **GPU Speedup**: ~10x faster inference. Real-time capable at 15-20 FPS.
 
+## Local image checks
+
+Use a clean Python 3.12 environment to test calibration loading, stitching,
+cropping and path selection with synthetic images. These checks run without
+ROS, camera hardware, model weights or a recording.
+
+```bash
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements-test.txt
+python -m unittest discover -s tests -v
+```
+
+The ROS Humble images install `requirements-model.txt` alongside the system
+OpenCV used by `cv_bridge`. Use `requirements.txt` in a standalone Python
+environment for the model packages and a single headless OpenCV wheel.
+Native ROS use still requires ROS packages and a sourced workspace.
+Both launch descriptions use the installed `image_processor` executable.
+
 ## Quick Start
 
 ```bash

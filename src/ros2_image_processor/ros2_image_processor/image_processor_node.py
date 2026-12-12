@@ -8,14 +8,24 @@ import cv2
 import threading
 import time
 import os
-from stitching_utils import (
-    load_homography_matrix, 
-    stitch_image_pair_homography, 
+# Colcon installs the package on PYTHONPATH. The source-tree entry point
+# used by the shell scripts also works before the package has been installed.
+if __name__ == "__main__" and not __package__:
+    import sys
+    from pathlib import Path
+
+    source_root = Path(__file__).resolve().parents[1]
+    if (source_root / "ros2_image_processor" / "__init__.py").is_file():
+        sys.path.insert(0, str(source_root))
+
+from ros2_image_processor.stitching_utils import (
+    load_homography_matrix,
+    stitch_image_pair_homography,
     stitch_images_side_by_side,
-    simple_crop
+    simple_crop,
 )
-from seg import SemanticSegmentation
-from runtime_config import build_runtime_config
+from ros2_image_processor.runtime_config import build_runtime_config
+
 
 class ImageProcessorNode(Node):
     def __init__(self):
@@ -116,6 +126,8 @@ class ImageProcessorNode(Node):
         
         if self.enable_segmentation:
             try:
+                from ros2_image_processor.seg import SemanticSegmentation
+
                 self.segmentation = SemanticSegmentation()
                 self.get_logger().info('Mask2Former semantic segmentation initialized successfully')
             except Exception as e:

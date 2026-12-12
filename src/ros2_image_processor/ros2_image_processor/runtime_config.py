@@ -8,7 +8,7 @@ DEFAULT_WORKSPACE_ROOT = Path("/ros2_ws")
 def build_runtime_config(*, overrides=None, environ=None):
     """Build runtime paths and topic names from overrides plus environment."""
     overrides = overrides or {}
-    environ = environ or os.environ
+    environ = os.environ if environ is None else environ
 
     workspace_root = Path(
         overrides.get("workspace_root")

@@ -52,3 +52,4 @@ visualization_output/
 # Allow README assets
 !assets/
 !assets/**
+.venv/

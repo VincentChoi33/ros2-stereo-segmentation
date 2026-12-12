@@ -26,6 +26,13 @@ install(PROGRAMS
   DESTINATION lib/${PROJECT_NAME}
 )
 
+# Both launch descriptions use this name. Keep the legacy .py executable too.
+install(PROGRAMS
+  ros2_image_processor/image_processor_node.py
+  DESTINATION lib/${PROJECT_NAME}
+  RENAME image_processor
+)
+
 # Install launch files
 install(DIRECTORY
   launch

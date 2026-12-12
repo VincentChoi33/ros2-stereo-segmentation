@@ -1,28 +1,38 @@
 import cv2
 import numpy as np
 import os
-import rclpy.logging
+try:
+    import rclpy.logging
+except ModuleNotFoundError:
+    import logging
+    _logger = logging.getLogger(__name__)
+else:
+    _logger = rclpy.logging.get_logger("stitching_utils")
 
-_logger = rclpy.logging.get_logger('stitching_utils')
 
 def load_homography_matrix(matrix_path):
     """Load homography matrix."""
     if matrix_path and os.path.exists(matrix_path):
         try:
-            H = np.load(matrix_path)
+            H = np.load(matrix_path, allow_pickle=False)
+            if H.shape != (3, 3) or not np.isfinite(H).all() or np.linalg.matrix_rank(H) != 3:
+                raise ValueError("Expected a finite, nonsingular 3x3 homography")
+            H = H.astype(np.float64, copy=False)
             _logger.info(f'Homography matrix loaded from {matrix_path}')
             return H
         except Exception as e:
             _logger.error(f'Failed to load homography matrix: {e}')
             return None
     else:
-        _logger.warn(f'Homography matrix file not found: {matrix_path}')
+        _logger.warning(f'Homography matrix file not found: {matrix_path}')
         return None
 
 def simple_crop(stitched_img, tolerance=5):
     """Remove black areas from stitched image."""
     gray = cv2.cvtColor(stitched_img, cv2.COLOR_BGR2GRAY)
     height, width = gray.shape
+    if min(height, width) < 4:
+        return stitched_img
     center_x, center_y = width // 2, height // 2
     cur_w = int(width * 0.5)
     cur_h = int(height * 0.5)
@@ -36,8 +46,8 @@ def simple_crop(stitched_img, tolerance=5):
     y2 = min(height, y2)
     best_bbox = (x1, y1, x2, y2)
     while True:
-        next_w = int(cur_w * 1.1)
-        next_h = int(cur_h * 1.1)
+        next_w = max(cur_w + 1, int(cur_w * 1.1))
+        next_h = max(cur_h + 1, int(cur_h * 1.1))
         next_x1 = center_x - next_w // 2
         next_y1 = center_y - next_h // 2
         next_x2 = center_x + next_w // 2
@@ -63,8 +73,8 @@ def stitch_image_pair_homography(img1, img2, H):
     h1, w1 = img1.shape[:2]
     h2, w2 = img2.shape[:2]
     corners1 = np.float32([[0, 0], [w1, 0], [w1, h1], [0, h1]]).reshape(-1, 1, 2)
-    corners2 = cv2.perspectiveTransform(corners1, H)
-    all_corners = np.concatenate([corners1, corners2])
+    corners2 = np.float32([[0, 0], [w2, 0], [w2, h2], [0, h2]]).reshape(-1, 1, 2)
+    all_corners = np.concatenate([cv2.perspectiveTransform(corners1, H), corners2])
     [xmin, ymin] = np.int32(all_corners.min(axis=0).ravel() - 0.5)
     [xmax, ymax] = np.int32(all_corners.max(axis=0).ravel() + 0.5)
     t = [-xmin, -ymin]

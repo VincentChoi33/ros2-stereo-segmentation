@@ -17,9 +17,11 @@ RUN apt-get update && apt-get install -y \
     ros-humble-visualization-msgs \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Python dependencies with CUDA support
-RUN pip3 install --no-cache-dir torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu118
-RUN pip3 install --no-cache-dir opencv-python "numpy<2.0" opencv-contrib-python transformers>=4.30.0 Pillow>=8.0.0
+# Keep the OpenCV build used by cv_bridge. Versions in requirements files
+# pass directly to pip, avoiding shell redirection for comparison operators.
+COPY requirements-model.txt /tmp/requirements-model.txt
+RUN python3 -m pip install --no-cache-dir "torch>=2.2,<3" "torchvision>=0.17,<1" --index-url https://download.pytorch.org/whl/cu118
+RUN python3 -m pip install --no-cache-dir -r /tmp/requirements-model.txt
 
 # Create workspace directory
 WORKDIR /ros2_ws

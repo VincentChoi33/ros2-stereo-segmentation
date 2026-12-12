@@ -18,16 +18,10 @@ RUN apt-get update && apt-get install -y \
     ros-humble-visualization-msgs \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Python dependencies
-RUN pip3 install --no-cache-dir --force-reinstall "Pillow>=9.1.0" && \
-    pip3 install --no-cache-dir \
-    torch>=1.10.0 \
-    torchvision \
-    torchaudio \
-    opencv-python \
-    "numpy<2.0" \
-    opencv-contrib-python \
-    transformers>=4.30.0
+# Keep the OpenCV build used by cv_bridge. Versions in requirements files
+# pass directly to pip, avoiding shell redirection for comparison operators.
+COPY requirements-model.txt /tmp/requirements-model.txt
+RUN python3 -m pip install --no-cache-dir -r /tmp/requirements-model.txt
 
 # Create workspace directory
 WORKDIR /ros2_ws
