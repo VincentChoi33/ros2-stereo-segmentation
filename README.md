@@ -17,6 +17,40 @@
   <em>Left: Homography-stitched panorama — Right: Mask2Former semantic segmentation</em>
 </p>
 
+[Recorded comparison (MP4)](assets/comparison.mp4) · [Recorded demo (MP4)](assets/demo.mp4)
+
+## Try the offline stitch demo
+
+If you only want to see the stitching algorithm run, start here. This CPU-only
+example makes two overlapping synthetic images and invokes the same stitching
+utility used by the ROS node. No ROS, camera, GPU, model weights or rosbag is
+needed.
+
+```bash
+git clone --depth 1 https://github.com/VincentChoi33/ros2-stereo-segmentation.git
+cd ros2-stereo-segmentation
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements-test.txt
+python scripts/synthetic_stitch_demo.py
+```
+
+![Pixel-verified synthetic stitch demo](docs/synthetic_stitch_preview.png)
+
+The two 256-pixel input views overlap by 112 pixels. Given the known
+translation homography, the calibrated result recovers the 400-pixel reference
+exactly (maximum absolute pixel error = 0). With no calibration, the 512-pixel
+side-by-side fallback retains the repeated overlap. The command exits with an
+error if either pixel-level check fails. Inspect
+`visualization_output/synthetic_demo/preview.png` and `manifest.json`, plus
+the input and output PNGs. This is a deterministic geometry check, not a
+calibration estimate, segmentation result, ROS runtime test or driving benchmark.
+
+## Historical recorded results
+
+The numbers below describe the earlier recorded experiment on its reported
+hardware, not measurements from the synthetic CPU check.
+
 <p align="center">
 
 | Metric | Value |
@@ -52,7 +86,7 @@ RealSense Right ─┘                                                          
 3. **Segments** the panorama with Mask2Former
 4. **Publishes** stitched and segmented outputs as ROS 2 topics and saves image outputs to disk
 
-## Performance
+## Historical performance (not reproduced by the CPU demo)
 
 ### GPU vs CPU
 
@@ -73,8 +107,13 @@ RealSense Right ─┘                                                          
 ## Local image checks
 
 Use a clean Python 3.12 environment to test calibration loading, stitching,
-cropping and path selection with synthetic images. These checks run without
-ROS, camera hardware, model weights or a recording.
+cropping, path selection and the offline demo's command-line artifact generation
+with synthetic images. These checks run without ROS, camera hardware, model
+weights or a recording. The CPU workflow runs the same test and demonstration
+commands on pushes and pull requests and uploads the generated artifacts. Use
+`python -m pip install -r requirements-test.txt -c constraints-test-ci.txt`
+with Python 3.12 to match the CI dependency versions. The workflow does not
+execute the ROS node or Mask2Former.
 
 ```bash
 python3.12 -m venv .venv
@@ -89,7 +128,7 @@ environment for the model packages and a single headless OpenCV wheel.
 Native ROS use still requires ROS packages and a sourced workspace.
 Both launch descriptions use the installed `image_processor` executable.
 
-## Quick Start
+## Full ROS 2 / Mask2Former replay (requires recording and model weights)
 
 ```bash
 git clone https://github.com/VincentChoi33/ros2-stereo-segmentation.git
