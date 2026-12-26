@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+from time import perf_counter_ns
 from pathlib import Path
 
 import cv2
@@ -68,7 +69,28 @@ def make_preview(left, right, calibrated, fallback):
     return canvas
 
 
+def benchmark_stitch():
+    """Time only the calibrated stitch, without disk, ROS or model work."""
+    scene, left, right, transform = make_inputs()
+    cv2.setNumThreads(1)
+    for _ in range(10):
+        stitch_image_pair_homography(left, right, transform)
+    times = []
+    for _ in range(101):
+        start = perf_counter_ns()
+        result = stitch_image_pair_homography(left, right, transform)
+        times.append((perf_counter_ns() - start) / 1e6)
+    if not np.array_equal(result, scene):
+        raise RuntimeError("Timing output differs from the reference")
+    print(f"Synthetic stitch only, OpenCV {cv2.__version__}, one thread, 101 calls: "
+          f"median {np.median(times):.3f} ms, p95 {np.percentile(times, 95):.3f} ms",
+          file=sys.stderr)
+
+
 def run_demo(output_dir):
+    output_dir = Path(output_dir)
+    if output_dir.exists() and (not output_dir.is_dir() or any(output_dir.iterdir())):
+        raise FileExistsError(f"Choose a new or empty output directory: {output_dir}")
     scene, left, right, transform = make_inputs()
     calibrated = stitch_image_pair_homography(left, right, transform)
     fallback = stitch_image_pair_homography(left, right, None)
@@ -78,7 +100,6 @@ def run_demo(output_dir):
     if fallback.shape != expected_fallback.shape or not np.array_equal(fallback, expected_fallback):
         raise RuntimeError("Fallback does not match the expected side-by-side image")
 
-    output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     images = {
         "reference.png": scene,
@@ -89,8 +110,11 @@ def run_demo(output_dir):
         "preview.png": make_preview(left, right, calibrated, fallback),
     }
     for name, image in images.items():
-        if not cv2.imwrite(str(output_dir / name), image):
-            raise OSError(f"Could not write {output_dir / name}")
+        ok, data = cv2.imencode(".png", image)
+        if not ok:
+            raise OSError(f"Could not encode {name}")
+        with (output_dir / name).open("xb") as stream:
+            stream.write(data.tobytes())
 
     summary = {
         "fixture": "synthetic_overlapping_crops",
@@ -106,7 +130,8 @@ def run_demo(output_dir):
         "semantic_segmentation_executed": False,
         "artifacts": list(images),
     }
-    (output_dir / "manifest.json").write_text(json.dumps(summary, indent=2) + "\n", encoding="utf-8")
+    with (output_dir / "manifest.json").open("x", encoding="utf-8") as stream:
+        print(json.dumps(summary, indent=2), file=stream)
     return summary
 
 
@@ -116,8 +141,14 @@ def main():
         "--output-dir", type=Path,
         default=REPO_ROOT / "visualization_output" / "synthetic_demo",
     )
+    parser.add_argument("--timing", action="store_true", help="Time the synthetic CPU stitch only")
     args = parser.parse_args()
-    summary = run_demo(args.output_dir)
+    try:
+        summary = run_demo(args.output_dir)
+    except FileExistsError as exc:
+        parser.error(str(exc))
+    if args.timing:
+        benchmark_stitch()
     print(json.dumps(summary, indent=2))
     print(f"Artifacts written to {args.output_dir.resolve()}")
 
