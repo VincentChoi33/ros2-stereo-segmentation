@@ -49,5 +49,27 @@ class SyntheticDemoTests(unittest.TestCase):
             )
 
 
+class OutputSafetyTests(unittest.TestCase):
+    def test_existing_demo_file_is_preserved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            existing = Path(tmp) / "preview.png"
+            existing.write_bytes(b"keep this file")
+            result = subprocess.run([sys.executable, str(REPO_ROOT / "scripts/synthetic_stitch_demo.py"),
+                                     "--output-dir", tmp], capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(existing.read_bytes(), b"keep this file")
+            self.assertEqual(list(Path(tmp).iterdir()), [existing])
+
+    def test_exposure_change_preserves_geometry_but_changes_seam(self):
+        from scripts.synthetic_stitch_demo import make_inputs, SHIFT, stitch_image_pair_homography
+        scene, left, right, transform = make_inputs()
+        dark = (right.astype(np.uint16) * 3 // 4).astype(np.uint8)
+        out = stitch_image_pair_homography(left, dark, transform)
+        self.assertEqual(out.shape, scene.shape)
+        np.testing.assert_array_equal(out[:, :SHIFT], scene[:, :SHIFT])
+        np.testing.assert_array_equal(out[:, SHIFT:], dark)
+        self.assertGreater(np.abs(out.astype(float) - scene).max(), 0)
+
+
 if __name__ == "__main__":
     unittest.main()

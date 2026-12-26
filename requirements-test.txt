@@ -1,3 +1,4 @@
 # Standalone image tests, independent of ROS and model downloads.
 numpy>=1.26,<3
 opencv-python-headless>=4.9,<5
+PyYAML>=6.0.2,<7

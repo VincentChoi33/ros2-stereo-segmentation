@@ -19,6 +19,8 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             .github
+            docs
+            rosbag2_2025_06_16-15_16_29
             scripts
             src
             tests
@@ -36,6 +38,11 @@ jobs:
         run: python -m unittest discover -s tests -v
       - name: Generate offline stitch demo
         run: python scripts/synthetic_stitch_demo.py --output-dir visualization_output/synthetic_demo
+      - name: Verify the capture count and record local stitch timing
+        run: |
+          python scripts/replay_evidence.py --processed 1500
+          python scripts/synthetic_stitch_demo.py --output-dir "$RUNNER_TEMP/stitch-timing" --timing
+          cmp docs/synthetic_stitch_preview.png "$RUNNER_TEMP/stitch-timing/preview.png"
       - name: Upload synthetic demo and verification manifest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
