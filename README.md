@@ -1,23 +1,25 @@
 # ROS 2 Stereo Segmentation
 
-> Real-time perception pipeline for autonomous driving: dual Intel RealSense camera stitching + semantic segmentation, built on ROS 2.
+Two Intel RealSense streams feed one ROS 2 node. It pairs frames by
+timestamp, stitches the views and runs a pretrained Mask2Former model
+on the panorama. The left half shows the stitched image. The right half
+shows the semantic overlay.
 
 <p align="center">
-
-![ROS 2](https://img.shields.io/badge/ROS_2-Humble-blue?logo=ros)
-![PyTorch](https://img.shields.io/badge/PyTorch-CUDA-ee4c2c?logo=pytorch)
-![Docker](https://img.shields.io/badge/Docker-Ready-2496ED?logo=docker)
-![License](https://img.shields.io/badge/License-Apache_2.0-green)
-
-</p>
-
-<p align="center">
-  <img src="assets/comparison.gif" alt="Pipeline Demo" width="720">
-  <br>
-  <em>Left: Homography-stitched panorama — Right: Mask2Former semantic segmentation</em>
+  <img src="assets/comparison.gif" alt="Recorded road scene shown before and after semantic segmentation" width="720">
 </p>
 
 [Recorded comparison (MP4)](assets/comparison.mp4) · [Recorded demo (MP4)](assets/demo.mp4)
+
+**What I built.** The [ROS node](src/ros2_image_processor/ros2_image_processor/image_processor_node.py)
+coordinates two bounded buffers, calibration loading, image transformations
+and output topics. The [stitcher](src/ros2_image_processor/ros2_image_processor/stitching_utils.py)
+uses a fixed homography when one is available. Without it, showing both
+inputs preserves their content but repeats the overlap. Segmentation uses
+the upstream [Cityscapes checkpoint](https://huggingface.co/facebook/mask2former-swin-tiny-cityscapes-semantic).
+This setup produces a panorama and labels. It does not estimate stereo depth.
+
+[Camera order](#camera-order-and-calibration) · [Recorded counts](#historical-recorded-results) · [Full replay](#full-ros-2--mask2former-replay-requires-recording-and-model-weights)
 
 ## Try the offline stitch demo
 
@@ -32,8 +34,12 @@ cd ros2-stereo-segmentation
 python3.12 -m venv .venv
 . .venv/bin/activate
 python -m pip install -r requirements-test.txt
-python scripts/synthetic_stitch_demo.py
+python scripts/synthetic_stitch_demo.py --timing
+python scripts/replay_evidence.py --processed 1500
 ```
+
+Use a new or empty output directory. The demo stops before replacing existing
+files. For another run, pass `--output-dir "$(mktemp -d)"`.
 
 ![Pixel-verified synthetic stitch demo](docs/synthetic_stitch_preview.png)
 
@@ -46,23 +52,54 @@ error if either pixel-level check fails. Inspect
 the input and output PNGs. This is a deterministic geometry check, not a
 calibration estimate, segmentation result, ROS runtime test or driving benchmark.
 
+A local timing run on an Apple M5 Max with OpenCV 4.14.0 measured **0.181 ms
+median and 0.185 ms p95** per synthetic stitch. The optional timer runs
+101 calls on one CPU thread after 10 warm-ups with the same two 256 × 160
+arrays. Disk, decoding, ROS, segmentation and output publication are excluded.
+Run it again on your machine to measure your own latency.
+
+## Camera order and calibration
+
+![Default topic order, counterclockwise rotation and homography direction](docs/camera-order.svg)
+
+| Entry point | First input A | Second input B |
+| --- | --- | --- |
+| [Node defaults](src/ros2_image_processor/ros2_image_processor/runtime_config.py) and [image_processor.launch.py](src/ros2_image_processor/launch/image_processor.launch.py) | right topic | left topic |
+| [visualization.launch.py](src/ros2_image_processor/launch/visualization.launch.py) | left topic | right topic |
+
+The two node parameters are logical input slots. Both images rotate 90°
+counterclockwise by default. The matrix maps the first rotated view into the
+second view's coordinate system. The public files do not document the original mounting rationale, so verify a shared landmark and the horizon before reusing this
+matrix with another launch file or rig. A usable matrix must match the
+image order, orientation and resolution.
+
+**Why the seam can remain visible.** The second view overwrites the overlap.
+A homography aligns geometry but does not match exposure or compensate for
+nearby objects at different depths. A regression test darkens only the
+second synthetic view by 25%. The alignment stays fixed while the seam
+changes. The current implementation does not blend the two exposures.
+
 ## Historical recorded results
 
-The numbers below describe the earlier recorded experiment on its reported
-hardware, not measurements from the synthetic CPU check.
+The [bag metadata](rosbag2_2025_06_16-15_16_29/metadata.yaml) contains
+**1,712 left and 1,714 right messages** over 147.685 seconds. One-to-one
+matching permits at most 1,712 pairs. The earlier run reported **1,500
+processed pairs**, or 87.6% of that ceiling. The remaining 212 are a gap
+to the upper bound. The metadata does not record why those pairs were
+absent or how many were dropped. This percentage does not measure
+segmentation accuracy.
 
-<p align="center">
+The [count check](scripts/replay_evidence.py) reads the committed metadata
+and takes the processed count as an explicit input. Without an elapsed
+wall time it leaves throughput unset. A recording's duration and a
+processing run's elapsed time are different measurements.
 
-| Metric | Value |
-|:---:|:---:|
-| **Segmentation Model** | Mask2Former (Swin-Tiny, Cityscapes 19-class) |
-| **Processed Frames** | 1,500 / 1,712 pairs (87.6%) |
-| **GPU Inference** | 25-30 FPS (RTX 3090) |
-| **End-to-End Pipeline** | 15-20 FPS |
-| **GPU Memory** | ~2 GB VRAM |
-| **Rosbag Duration** | 2 min 27 sec |
-
-</p>
+For a new replay, record both input counts, timestamp matches, evictions,
+completed stitches, successful inferences and published outputs in the
+same time window. Log the playback rate and separate model start-up from
+steady-state processing. The node checks the nearest available timestamp
+with a default 100 ms tolerance. Its two 100-frame buffers can evict older
+frames. Neither mechanism establishes the cause of the historical gap.
 
 ## Repository Scope
 
@@ -88,9 +125,14 @@ RealSense Right ─┘                                                          
 
 ## Historical performance (not reproduced by the CPU demo)
 
+These are historical estimates for the Swin-Tiny Cityscapes model. The
+timing windows were not recorded. At 1,500 pairs over 3–5 minutes the
+whole-run average would be 5.0–8.3 pairs/s. The reported 15–20 FPS cannot
+be verified as a sustained end-to-end rate from those figures.
+
 ### GPU vs CPU
 
-| | Stitching | Segmentation | Total Pipeline | Processing Time | Success Rate |
+| | Stitching | Segmentation | Reported pipeline | Elapsed estimate | Share of pair ceiling |
 |---|:---:|:---:|:---:|:---:|:---:|
 | **RTX 3090** | 15-20 FPS | **25-30 FPS** | **15-20 FPS** | ~3-5 min | **87.6%** |
 | **CPU only** | 15-20 FPS | 2-3 FPS | 2-3 FPS | ~10-15 min | Varies |
@@ -102,7 +144,7 @@ RealSense Right ─┘                                                          
 | **GPU** | 20-30% | ~2 GB | ~2 GB VRAM | ~30s |
 | **CPU** | 80-90% | ~4 GB | N/A | ~30s |
 
-> **GPU Speedup**: ~10x faster inference. Real-time capable at 15-20 FPS.
+The CPU-only stitch timer above provides no estimate of GPU inference speed.
 
 ## Local image checks
 
@@ -130,6 +172,11 @@ Both launch descriptions use the installed `image_processor` executable.
 
 ## Full ROS 2 / Mask2Former replay (requires recording and model weights)
 
+**Use an isolated Docker environment.** The legacy launch scripts can stop
+and remove a container named `ros2_image_processor` and change permissions
+recursively under `visualization_output/`. Review them before running.
+The offline example above avoids Docker and the recording.
+
 ```bash
 git clone https://github.com/VincentChoi33/ros2-stereo-segmentation.git
 cd ros2-stereo-segmentation
@@ -149,7 +196,7 @@ Results are written to `visualization_output/stitched/` and `visualization_outpu
 ## Architecture
 
 ```
-src/ros2_image_processor/
+src/ros2_image_processor/ros2_image_processor/
 ├── image_processor_node.py   # Main ROS 2 node — subscribe, stitch, segment, publish
 ├── stitching_utils.py        # Homography-based panorama stitching
 └── seg.py                    # Mask2Former wrapper (Swin-Tiny, Cityscapes)
@@ -171,8 +218,8 @@ src/ros2_image_processor/
 | **Mask2Former over YOLO/tracking** | Pixel-level scene understanding > bounding boxes for navigation |
 | **Homography stitching + fallback** | Efficient for fixed camera geometry, graceful degradation to side-by-side |
 | **Thread-safe dual buffers** | Concurrent left/right stream processing, 100-frame auto-cleanup |
-| **Lazy model loading** | Segmentation model loaded only when enabled, faster startup |
-| **Dockerized CPU & GPU** | One-command reproducible setup, zero host dependency |
+| **Optional model loading** | Initialization happens at node startup only if segmentation is enabled |
+| **Dockerized CPU & GPU** | Containerized ROS dependencies with separate CPU and GPU entry points |
 
 ## Troubleshooting
 
@@ -184,4 +231,4 @@ docker exec ros2_image_processor nvidia-smi
 
 ## License
 
-Apache License 2.0
+Apache License 2.0. See [LICENSE](LICENSE). The model and any recordings have separate usage terms.
