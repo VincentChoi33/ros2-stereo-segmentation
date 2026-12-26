@@ -25,6 +25,9 @@ from ros2_image_processor.stitching_utils import (
     simple_crop,
 )
 from ros2_image_processor.runtime_config import build_runtime_config
+from ros2_image_processor.pairing import (
+    NS_PER_SECOND, closest_stamp, pair_stamps, stamp_ns, tolerance_ns,
+)
 
 
 class ImageProcessorNode(Node):
@@ -67,8 +70,8 @@ class ImageProcessorNode(Node):
         os.makedirs(self.segmentation_dir, exist_ok=True)
         
         # Image storage with timestamps
-        self.left_images = {}  # timestamp -> image
-        self.right_images = {}  # timestamp -> image
+        self.left_images = {}  # integer timestamp (ns) -> image
+        self.right_images = {}  # integer timestamp (ns) -> image
         self.left_image_lock = threading.Lock()
         self.right_image_lock = threading.Lock()
         
@@ -176,7 +179,7 @@ class ImageProcessorNode(Node):
                 cv_image = cv2.rotate(cv_image, self.rotation_angle)
             
             # Store with timestamp
-            timestamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+            timestamp = stamp_ns(msg.header.stamp)
             
             with self.left_image_lock:
                 self.left_images[timestamp] = cv_image
@@ -201,7 +204,7 @@ class ImageProcessorNode(Node):
                 cv_image = cv2.rotate(cv_image, self.rotation_angle)
             
             # Store with timestamp
-            timestamp = msg.header.stamp.sec + msg.header.stamp.nanosec * 1e-9
+            timestamp = stamp_ns(msg.header.stamp)
             
             with self.right_image_lock:
                 self.right_images[timestamp] = cv_image
@@ -216,21 +219,11 @@ class ImageProcessorNode(Node):
             self.get_logger().error(f'Error processing right camera image: {e}')
     
     def find_matching_timestamp(self, target_timestamp, timestamps, tolerance=None):
-        """Find the closest timestamp within tolerance"""
+        """Preserve the seconds-based helper for callers outside the timer."""
         if tolerance is None:
             tolerance = self.timestamp_tolerance
-            
-        closest_timestamp = None
-        min_diff = float('inf')
-        
-        for ts in timestamps:
-            diff = abs(ts - target_timestamp)
-            if diff <= tolerance and diff < min_diff:
-                min_diff = diff
-                closest_timestamp = ts
-                
-        return closest_timestamp
-    
+        return closest_stamp(target_timestamp, timestamps, tolerance)
+
     def stitch_images(self, left_img, right_img):
         """Stitch two images using the selected method"""
         if left_img is None or right_img is None:
@@ -289,16 +282,11 @@ class ImageProcessorNode(Node):
     
     def process_and_save(self):
         """Main processing function that runs periodically"""
-        # Get current images with timestamps
-        left_timestamps = []
-        right_timestamps = []
-        
-        with self.left_image_lock:
-            left_timestamps = list(self.left_images.keys())
-        
-        with self.right_image_lock:
-            right_timestamps = list(self.right_images.keys())
-        
+        # Snapshot keys under both locks. Matching and image work run outside them.
+        with self.left_image_lock, self.right_image_lock:
+            left_timestamps = tuple(self.left_images)
+            right_timestamps = tuple(self.right_images)
+
         if not left_timestamps or not right_timestamps:
             return
         
@@ -308,31 +296,13 @@ class ImageProcessorNode(Node):
         
         self.processed_count += 1
         
-        # Find matching pairs
-        processed_this_cycle = 0
-        max_pairs_per_cycle = 10  # Process up to 10 pairs per cycle to avoid blocking
-        
-        for left_ts in left_timestamps[:max_pairs_per_cycle]:
-            # Find matching right image
-            right_ts = self.find_matching_timestamp(left_ts, right_timestamps)
-            
-            if right_ts is not None:
-                # Get images with safety check
-                left_img = None
-                right_img = None
-                
-                with self.left_image_lock:
-                    if left_ts in self.left_images:
-                        left_img = self.left_images[left_ts]
-                
-                with self.right_image_lock:
-                    if right_ts in self.right_images:
-                        right_img = self.right_images[right_ts]
-                
-                # Skip if either image is missing
-                if left_img is None or right_img is None:
-                    continue
-                
+        pairs = pair_stamps(left_timestamps, right_timestamps, tolerance_ns(self.timestamp_tolerance))
+        for left_ts, right_ts in pairs:
+            # A callback can evict a snapshot entry before this pair is ready.
+            with self.left_image_lock, self.right_image_lock:
+                left_img = self.left_images.get(left_ts)
+                right_img = self.right_images.get(right_ts)
+            if left_img is not None and right_img is not None:
                 # Stitch images
                 stitched_image = self.stitch_images(left_img, right_img)
                 
@@ -365,11 +335,11 @@ class ImageProcessorNode(Node):
                     # Save images (less frequently for speed)
                     if self.matched_pairs % self.save_every_n == 0:
                         # Save stitched image
-                        self.save_image(stitched_image, left_ts)
+                        self.save_image(stitched_image, left_ts / NS_PER_SECOND)
                         
                         # Save segmented image if available
                         if segmented_image is not None:
-                            self.save_segmented_image(segmented_image, segmentation_map, left_ts)
+                            self.save_segmented_image(segmented_image, segmentation_map, left_ts / NS_PER_SECOND)
                         elif segmentation_map is not None and self.enable_analysis_log:
                             # Just log analysis without saving overlay
                             dominant_classes = self.segmentation.get_dominant_classes(segmentation_map, top_k=3)
@@ -392,7 +362,6 @@ class ImageProcessorNode(Node):
                         self.get_logger().error(f'Error publishing images: {e}')
                     
                     self.matched_pairs += 1
-                    processed_this_cycle += 1
                     
                     # Log progress every 50 pairs for debugging (reduced from 10)
                     if self.matched_pairs % 50 == 0:
@@ -400,18 +369,19 @@ class ImageProcessorNode(Node):
                     
                     # Log every 10th pair for debugging (reduced frequency)
                     if self.matched_pairs % 10 == 0:
-                        self.get_logger().info(f'MATCHED PAIR #{self.matched_pairs}: Left TS={left_ts:.3f}, Right TS={right_ts:.3f}, Diff={abs(left_ts-right_ts):.3f}s')
+                        self.get_logger().info(
+                            f'MATCHED PAIR #{self.matched_pairs}: '
+                            f'Left={left_ts} ns, Right={right_ts} ns, '
+                            f'Diff={abs(left_ts - right_ts) / 1_000_000:.3f} ms'
+                        )
                 
-                # Remove processed images to free memory (IMMEDIATELY)
-                with self.left_image_lock:
-                    if left_ts in self.left_images:
+                # Keep any same-stamp replacement received while stitching.
+                with self.left_image_lock, self.right_image_lock:
+                    if self.left_images.get(left_ts) is left_img:
                         del self.left_images[left_ts]
-                        self.get_logger().debug(f'Removed left image: {left_ts}')
-                
-                with self.right_image_lock:
-                    if right_ts in self.right_images:
+                    if self.right_images.get(right_ts) is right_img:
                         del self.right_images[right_ts]
-                        self.get_logger().debug(f'Removed right image: {right_ts}')
+
 
 def main(args=None):
     rclpy.init(args=args)
