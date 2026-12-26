@@ -11,6 +11,10 @@ shows the semantic overlay.
 
 [Recorded comparison (MP4)](assets/comparison.mp4) · [Recorded demo (MP4)](assets/demo.mp4)
 
+**Try it with Python alone.** From the repository root, run
+`python3 scripts/synthetic_pairing_demo.py`. [See the five timing cases](#can-a-valid-camera-pair-get-stuck)
+or [stitch two synthetic views](#try-the-offline-stitch-demo).
+
 **What I built.** The [ROS node](src/ros2_image_processor/ros2_image_processor/image_processor_node.py)
 coordinates two bounded buffers, calibration loading, image transformations
 and output topics. The [stitcher](src/ros2_image_processor/ros2_image_processor/stitching_utils.py)
@@ -20,6 +24,32 @@ the upstream [Cityscapes checkpoint](https://huggingface.co/facebook/mask2former
 This setup produces a panorama and labels. It does not estimate stereo depth.
 
 [Camera order](#camera-order-and-calibration) · [Recorded counts](#historical-recorded-results) · [Full replay](#full-ros-2--mask2former-replay-requires-recording-and-model-weights)
+
+## Can a valid camera pair get stuck?
+
+Ten early A frames have no partner. The next A frame is at 500 ms, and B has a
+frame at 502 ms. The old timer inspected only the first ten A frames on every
+tick. The valid pair waited even though both images were already buffered.
+
+The [timing check](scripts/synthetic_pairing_demo.py) uses the node’s actual
+matcher with synthetic timestamps and Python 3.10+ standard libraries.
+
+| Snapshot | Expected result in one tick |
+| --- | --- |
+| Ten misses before the valid pair | Pair 500 ms with 502 ms |
+| Two A frames compete for the same B frame | Use two different B frames |
+| Timestamps 1 ns apart near the same epoch | Retain both pairs |
+| Default 100 ms tolerance | Accept exactly 100 ms and reject 100 ms plus 1 ns |
+
+[The matcher](src/ros2_image_processor/ros2_image_processor/pairing.py) keeps
+arrival order and chooses the nearest unused B frame within tolerance. Ties
+go to the first B arrival. The limit counts ten selected pairs. Unmatched
+frames stay available until a later match or buffer eviction. The choice is
+greedy within a snapshot and can differ from a global assignment. Repeated
+messages with exactly the same stamp in one slot share a dictionary key.
+
+Add `--json` to see the integer offsets. These are synthetic timing cases.
+They cannot explain a historical gap in the recorded run below.
 
 ## Try the offline stitch demo
 
@@ -97,7 +127,7 @@ processing run's elapsed time are different measurements.
 For a new replay, record both input counts, timestamp matches, evictions,
 completed stitches, successful inferences and published outputs in the
 same time window. Log the playback rate and separate model start-up from
-steady-state processing. The node checks the nearest available timestamp
+steady-state processing. The node checks the nearest unused timestamp
 with a default 100 ms tolerance. Its two 100-frame buffers can evict older
 frames. Neither mechanism establishes the cause of the historical gap.
 
