@@ -1,0 +1,3 @@
+# Exact Python 3.12 CPU verification environment used in CI.
+numpy==2.5.5
+opencv-python-headless==4.14.0.94
