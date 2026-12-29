@@ -1,4 +1,4 @@
 # Exact Python 3.12 CPU verification environment used in CI.
-numpy==2.5.5
-opencv-python-headless==4.14.0.94
+numpy==2.6.0
+opencv-python-headless==5.1.0.95
 PyYAML==6.0.5
