@@ -194,11 +194,34 @@ python -m pip install -r requirements-test.txt
 python -m unittest discover -s tests -v
 ```
 
-The ROS Humble images install `requirements-model.txt` alongside the system
-OpenCV used by `cv_bridge`. Use `requirements.txt` in a standalone Python
-environment for the model packages and a single headless OpenCV wheel.
-Native ROS use still requires ROS packages and a sourced workspace.
-Both launch descriptions use the installed `image_processor` executable.
+For standalone image processing, install `requirements.txt` in a fresh
+Python 3.12 environment. It includes `requirements-vision.txt` and one
+headless OpenCV wheel. The CPU test preview is generated with NumPy 2.6.0
+and OpenCV 5.1.0. Older versions can draw label glyphs differently.
+
+### CPU containers
+
+For a new Linux x86-64 workspace, prefer the Jazzy build. Its Python 3.12
+interpreter supports Pillow 13, Transformers 5.27 and PyTorch 2.16. The
+Humble build keeps the original Python 3.10 environment available for
+compatibility. It cannot install those releases. Use trusted data and
+checkpoints, especially on older software.
+
+```bash
+docker build --platform linux/amd64 --build-arg ROS_DISTRO=jazzy -t stereo-jazzy .
+docker run --rm --network none stereo-jazzy bash -c \
+  'source /ros2_ws/install/setup.bash && ros2 pkg executables ros2_image_processor'
+```
+
+The CPU Dockerfile defaults to Humble. It keeps the distribution's OpenCV
+binding for `cv_bridge` and uses NumPy 1.26 in a separate model environment.
+The build tools retain their system Python and setuptools. Both launch
+descriptions use the installed `image_processor` executable. Live ROS
+operation requires a sourced workspace and appropriate camera inputs.
+
+The separate CUDA 11.8 image still uses `requirements-model.txt`. It does
+not receive the CPU image's model updates. Verify the driver and compatible
+PyTorch wheels before using that path.
 
 ## Full ROS 2 / Mask2Former replay (requires recording and model weights)
 
